@@ -30,9 +30,11 @@ Default spread with 4 databases and `databasesPerAlloy: 2`:
 | `REMOTE_WIRTE_ENDPOINT` (or `REMOTE_WRITE_ENDPOINT`) | Prometheus remote write URL |
 | `PROMETHEUS_USERNAME` | Metrics instance ID |
 | `REMOTE_WRITE_TOKEN` | Metrics API token |
-| `LOKI_ENDPOINT` | Loki push URL |
+| `LOKI_ENDPOINT` | Loki push URL (base host or full `.../loki/api/v1/push`) |
 | `LOKI_USER` | Logs instance ID |
 | `LOKI_TOKEN` | Logs API token |
+
+`scripts/create-grafana-secret.sh` appends `/loki/api/v1/push` when missing.
 
 ## Quick start
 
