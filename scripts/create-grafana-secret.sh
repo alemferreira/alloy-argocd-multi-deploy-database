@@ -35,6 +35,14 @@ LOGS_URL="${LOKI_ENDPOINT:-}"
 LOGS_USER="${LOKI_USER:-}"
 LOGS_TOKEN="${LOKI_TOKEN:-}"
 
+# Grafana Cloud Loki write API must end with /loki/api/v1/push
+if [[ -n "${LOGS_URL}" && "${LOGS_URL}" != *"/loki/api/v1/push"* ]]; then
+  LOGS_URL="${LOGS_URL%/}/loki/api/v1/push"
+  echo "Normalized LOKI_ENDPOINT to include /loki/api/v1/push"
+fi
+
+# Prometheus remote write often already includes /api/prom/push; leave as-is.
+
 missing=()
 [[ -z "${METRICS_URL}" ]] && missing+=("REMOTE_WIRTE_ENDPOINT (or REMOTE_WRITE_ENDPOINT)")
 [[ -z "${METRICS_USER}" ]] && missing+=("PROMETHEUS_USERNAME")
