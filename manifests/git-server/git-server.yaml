@@ -35,29 +35,46 @@ spec:
         app: git-server
     spec:
       containers:
-        - name: git-http
-          image: python:3.12-alpine
+        - name: git-ssh
+          image: alpine:3.20
           ports:
-            - containerPort: 8080
-              name: http
+            - containerPort: 22
+              name: ssh
+          env:
+            - name: GIT_USER
+              value: git
           command:
             - /bin/sh
             - -c
             - |
               set -eu
-              apk add --no-cache git >/dev/null
-              mkdir -p /git
-              if [ ! -d /git/alloy-db-o11y.git ]; then
-                git init --bare /git/alloy-db-o11y.git
-                git --git-dir=/git/alloy-db-o11y.git update-server-info
+              apk add --no-cache openssh git >/dev/null
+              ssh-keygen -A
+              adduser -D -s /usr/bin/git-shell git || true
+              passwd -u git 2>/dev/null || true
+              mkdir -p /home/git/.ssh /srv/git
+              if [ -f /keys/id_ed25519.pub ]; then
+                cp /keys/id_ed25519.pub /home/git/.ssh/authorized_keys
+              elif [ -f /keys/authorized_keys ]; then
+                cp /keys/authorized_keys /home/git/.ssh/authorized_keys
               else
-                git --git-dir=/git/alloy-db-o11y.git update-server-info || true
+                # take first *.pub from mounted secret
+                cat /keys/*.pub > /home/git/.ssh/authorized_keys
               fi
-              cd /git
-              exec python -m http.server 8080
+              chown -R git:git /home/git /srv/git
+              chmod 700 /home/git/.ssh
+              chmod 600 /home/git/.ssh/authorized_keys
+              # Allow git over SSH without interactive shell restrictions for receive/upload
+              printf 'Match User git\n  AllowTcpForwarding no\n  X11Forwarding no\n' >> /etc/ssh/sshd_config
+              # git-shell is restrictive; use normal sh for demo so receive-pack works after kubectl-cp publish
+              sed -i 's#/usr/bin/git-shell#/bin/sh#' /etc/passwd
+              exec /usr/sbin/sshd -D -e
           volumeMounts:
             - name: repos
-              mountPath: /git
+              mountPath: /srv/git
+            - name: keys
+              mountPath: /keys
+              readOnly: true
           resources:
             requests:
               cpu: 25m
@@ -67,13 +84,16 @@ spec:
               memory: 256Mi
           readinessProbe:
             tcpSocket:
-              port: http
+              port: ssh
             initialDelaySeconds: 5
             periodSeconds: 5
       volumes:
         - name: repos
           persistentVolumeClaim:
             claimName: git-repos
+        - name: keys
+          secret:
+            secretName: git-authorized-keys
 ---
 apiVersion: v1
 kind: Service
@@ -84,6 +104,6 @@ spec:
   selector:
     app: git-server
   ports:
-    - name: http
-      port: 80
-      targetPort: 8080
+    - name: ssh
+      port: 22
+      targetPort: 22

@@ -9,6 +9,8 @@ cd "${ROOT}"
 PROFILE="${MINIKUBE_PROFILE:-db-o11y}"
 ARGOCD_NS="argocd"
 ALLOY_NS="alloy"
+SSH_DIR="${ROOT}/.local/git-ssh"
+GIT_SSH_URL="ssh://git@git-server.git-server.svc.cluster.local/srv/git/alloy-db-o11y.git"
 
 log() { printf '\n==> %s\n' "$*"; }
 
@@ -36,6 +38,7 @@ need_cmd kubectl
 need_cmd helm
 need_cmd git
 need_cmd python3
+need_cmd ssh-keygen
 
 chmod +x "${ROOT}/scripts/"*.sh
 
@@ -48,7 +51,7 @@ if minikube status -p "${PROFILE}" >/dev/null 2>&1; then
 else
   minikube start -p "${PROFILE}" \
     --cpus="${MINIKUBE_CPUS:-4}" \
-    --memory="${MINIKUBE_MEMORY:-6144}" \
+    --memory="${MINIKUBE_MEMORY:-8192}" \
     --driver="${MINIKUBE_DRIVER:-docker}"
 fi
 kubectl config use-context "${PROFILE}"
@@ -76,7 +79,20 @@ kubectl get secret db-credentials -n databases -o yaml \
   | grep -v 'resourceVersion:\|uid:\|creationTimestamp:' \
   | kubectl apply -f -
 
-log "Deploying in-cluster git server for Argo CD"
+log "Generating SSH key for in-cluster git server"
+mkdir -p "${SSH_DIR}"
+chmod 700 "${SSH_DIR}"
+if [[ ! -f "${SSH_DIR}/id_ed25519" ]]; then
+  ssh-keygen -t ed25519 -N "" -f "${SSH_DIR}/id_ed25519" -C "argocd-alloy-db-o11y"
+fi
+
+kubectl create namespace git-server --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n git-server create secret generic git-authorized-keys \
+  --from-file=id_ed25519.pub="${SSH_DIR}/id_ed25519.pub" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+log "Deploying in-cluster SSH git server for Argo CD"
+kubectl delete deployment -n git-server git-server --ignore-not-found
 kubectl apply -f "${ROOT}/manifests/git-server/"
 kubectl -n git-server rollout status deployment/git-server --timeout=180s
 
@@ -91,36 +107,23 @@ else
   git -c user.email="demo@localhost" -c user.name="demo" commit -m "chore: alloy-db-o11y demo manifests" || true
 fi
 
-# Ensure there is at least one commit
 if ! git rev-parse HEAD >/dev/null 2>&1; then
   git -c user.email="demo@localhost" -c user.name="demo" commit --allow-empty -m "chore: initial commit"
 fi
 
-log "Publishing bare repo to git-server (dumb HTTP)"
-BARE_DIR="$(mktemp -d)/alloy-db-o11y.git"
+log "Publishing bare repo to git-server (/srv/git)"
+BARE_PARENT="$(mktemp -d)"
+BARE_DIR="${BARE_PARENT}/alloy-db-o11y.git"
 git clone --bare "${ROOT}" "${BARE_DIR}"
-git --git-dir="${BARE_DIR}" update-server-info
-# Enable dumb HTTP fetch of refs
-ln -sf ../hooks/post-update.sample "${BARE_DIR}/hooks/post-update" 2>/dev/null || true
-chmod +x "${BARE_DIR}/hooks/post-update" 2>/dev/null || true
-git --git-dir="${BARE_DIR}" update-server-info
 
 POD="$(kubectl -n git-server get pod -l app=git-server -o jsonpath='{.items[0].metadata.name}')"
-kubectl -n git-server exec "${POD}" -- rm -rf /git/alloy-db-o11y.git
-kubectl -n git-server cp "${BARE_DIR}" "${POD}:/git/alloy-db-o11y.git"
-kubectl -n git-server exec "${POD}" -- git --git-dir=/git/alloy-db-o11y.git update-server-info
-rm -rf "$(dirname "${BARE_DIR}")"
+kubectl -n git-server exec "${POD}" -- rm -rf /srv/git/alloy-db-o11y.git
+kubectl -n git-server cp "${BARE_DIR}" "${POD}:/srv/git/alloy-db-o11y.git"
+# rockstorm image expects repos owned by git user when possible
+kubectl -n git-server exec "${POD}" -- sh -c 'chown -R git:git /srv/git/alloy-db-o11y.git 2>/dev/null || true'
+rm -rf "${BARE_PARENT}"
 
-log "Verifying Argo CD can reach the git HTTP endpoint"
-kubectl -n argocd delete pod -l app.kubernetes.io/name=argocd-repo-server --ignore-not-found
-kubectl -n argocd wait --for=condition=Available deployment/argocd-repo-server --timeout=180s
-# Quick connectivity check from a throwaway pod
-kubectl run git-curl --rm -i --restart=Never --image=curlimages/curl:8.5.0 -- \
-  -sfI "http://git-server.git-server.svc.cluster.local/alloy-db-o11y.git/HEAD" \
-  || echo "WARN: HEAD check failed; Argo CD may still succeed after repo-server restart"
-
-log "Registering repo with Argo CD (insecure HTTP)"
-# Declarative repo secret for plain HTTP git
+log "Registering SSH repo with Argo CD"
 kubectl apply -f - <<EOF
 apiVersion: v1
 kind: Secret
@@ -131,20 +134,26 @@ metadata:
     argocd.argoproj.io/secret-type: repository
 stringData:
   type: git
-  url: http://git-server.git-server.svc.cluster.local/alloy-db-o11y.git
+  url: ${GIT_SSH_URL}
+  sshPrivateKey: |
+$(sed 's/^/    /' "${SSH_DIR}/id_ed25519")
   insecure: "true"
+  insecureIgnoreHostKey: "true"
+  enableLfs: "false"
 EOF
+
+kubectl -n argocd delete pod -l app.kubernetes.io/name=argocd-repo-server --ignore-not-found
+kubectl -n argocd wait --for=condition=Available deployment/argocd-repo-server --timeout=180s
 
 log "Applying Argo CD Application (Alloy Helm chart)"
 kubectl apply -f "${ROOT}/argocd/applications/alloy-db-o11y.yaml"
 
 log "Waiting for databases to become ready"
 for dep in mysql-1 mysql-2 postgres-1 postgres-2; do
-  kubectl -n databases rollout status "deployment/${dep}" --timeout=300s
+  kubectl -n databases rollout status "deployment/${dep}" --timeout=360s
 done
 
 log "Waiting for Alloy shards"
-# Give Argo CD a moment to sync
 sleep 15
 for i in $(seq 1 60); do
   READY="$(kubectl -n "${ALLOY_NS}" get deploy -l app.kubernetes.io/name=alloy-db-o11y \

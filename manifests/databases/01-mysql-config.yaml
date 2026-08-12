@@ -11,6 +11,11 @@ data:
     performance_schema_max_digest_length=4096
     performance_schema_max_sql_text_length=4096
     bind-address=0.0.0.0
+    innodb_buffer_pool_size=64M
+    innodb_log_file_size=16M
+    max_connections=50
+    table_open_cache=64
+    skip-log-bin
 ---
 apiVersion: v1
 kind: ConfigMap

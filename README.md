@@ -13,7 +13,7 @@ Observability.
 | Databases | 2× MySQL 8.0 + 2× PostgreSQL 16 (tiny resource limits) |
 | Alloy | Helm chart `charts/alloy-db-o11y` → N Deployments (default **2**, one per 2 DBs) |
 | Argo CD | Official install + Application `alloy-db-o11y` |
-| Git (in-cluster) | Dumb-HTTP bare repo so Argo CD can sync without GitHub |
+| Git (in-cluster) | SSH bare repo (`rockstorm/git-server`) so Argo CD can sync without GitHub |
 
 Default spread with 4 databases and `databasesPerAlloy: 2`:
 

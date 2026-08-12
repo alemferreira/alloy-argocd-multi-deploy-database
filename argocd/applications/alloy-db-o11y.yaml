@@ -8,8 +8,8 @@ metadata:
 spec:
   project: default
   source:
-    # In-cluster dumb-HTTP git server populated by scripts/setup.sh
-    repoURL: http://git-server.git-server.svc.cluster.local/alloy-db-o11y.git
+    # In-cluster SSH git server populated by scripts/setup.sh / publish-git.sh
+    repoURL: ssh://git@git-server.git-server.svc.cluster.local/srv/git/alloy-db-o11y.git
     targetRevision: HEAD
     path: charts/alloy-db-o11y
     helm:
