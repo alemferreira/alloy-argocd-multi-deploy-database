@@ -1,0 +1,47 @@
+{
+  "databasesPerAlloy": 2,
+  "databases": [
+    {
+      "name": "mysql-1",
+      "engine": "mysql",
+      "host": "mysql-1.databases.svc.cluster.local",
+      "port": 3306,
+      "database": "app",
+      "username": "db-o11y",
+      "passwordSecret": "db-credentials",
+      "passwordKey": "mysql-password"
+    },
+    {
+      "name": "mysql-2",
+      "engine": "mysql",
+      "host": "mysql-2.databases.svc.cluster.local",
+      "port": 3306,
+      "database": "app",
+      "username": "db-o11y",
+      "passwordSecret": "db-credentials",
+      "passwordKey": "mysql-password"
+    },
+    {
+      "name": "postgres-1",
+      "engine": "postgres",
+      "host": "postgres-1.databases.svc.cluster.local",
+      "port": 5432,
+      "database": "app",
+      "username": "db-o11y",
+      "passwordSecret": "db-credentials",
+      "passwordKey": "postgres-password",
+      "sslmode": "disable"
+    },
+    {
+      "name": "postgres-2",
+      "engine": "postgres",
+      "host": "postgres-2.databases.svc.cluster.local",
+      "port": 5432,
+      "database": "app",
+      "username": "db-o11y",
+      "passwordSecret": "db-credentials",
+      "passwordKey": "postgres-password",
+      "sslmode": "disable"
+    }
+  ]
+}

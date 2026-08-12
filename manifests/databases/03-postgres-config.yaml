@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: databases
+data:
+  01-db-o11y.sh: |
+    #!/bin/bash
+    set -e
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'EOSQL'
+    CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'db-o11y') THEN
+        CREATE USER "db-o11y" WITH PASSWORD 'dbo11ypass';
+      END IF;
+    END
+    $$;
+    GRANT pg_monitor TO "db-o11y";
+    GRANT pg_read_all_stats TO "db-o11y";
+    GRANT pg_read_all_data TO "db-o11y";
+    ALTER ROLE "db-o11y" SET pg_stat_statements.track = 'none';
+    GRANT CONNECT ON DATABASE app TO "db-o11y";
+    GRANT USAGE ON SCHEMA public TO "db-o11y";
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO "db-o11y";
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO "db-o11y";
+    EOSQL

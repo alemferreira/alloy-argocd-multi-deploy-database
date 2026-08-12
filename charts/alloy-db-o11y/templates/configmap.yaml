@@ -1,0 +1,21 @@
+{{- $dbs := .Values.databases }}
+{{- $per := int .Values.databasesPerAlloy }}
+{{- $total := len $dbs }}
+{{- $shardCount := include "alloy-db-o11y.shardCount" . | int }}
+{{- range $i := until $shardCount }}
+{{- $start := mul $i $per }}
+{{- $end := min (add $start $per) $total }}
+{{- $shardDbs := slice $dbs $start $end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-shard-%d" (include "alloy-db-o11y.fullname" $) $i }}
+  labels:
+    {{- include "alloy-db-o11y.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: alloy
+    alloy-db-o11y/shard: {{ $i | quote }}
+data:
+  config.alloy: |
+    {{- include "alloy-db-o11y.alloyConfig" (dict "databases" $shardDbs "Values" $.Values) | nindent 4 }}
+{{- end }}

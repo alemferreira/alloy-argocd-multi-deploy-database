@@ -1,0 +1,56 @@
+# Generated/synced from databases.json — edit databases.json then run scripts/sync-values.sh
+
+alloy:
+  image:
+    repository: grafana/alloy
+    tag: "v1.17.0"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  # Secret created by scripts/create-grafana-secret.sh
+  grafanaCloudSecretName: grafana-cloud-credentials
+  # Secret with DB passwords (copied into alloy namespace by setup.sh)
+  dbCredentialsSecretName: db-credentials
+
+databasesPerAlloy: 2
+
+databases:
+  - name: mysql-1
+    engine: mysql
+    host: mysql-1.databases.svc.cluster.local
+    port: 3306
+    database: app
+    username: db-o11y
+    passwordSecret: db-credentials
+    passwordKey: mysql-password
+  - name: mysql-2
+    engine: mysql
+    host: mysql-2.databases.svc.cluster.local
+    port: 3306
+    database: app
+    username: db-o11y
+    passwordSecret: db-credentials
+    passwordKey: mysql-password
+  - name: postgres-1
+    engine: postgres
+    host: postgres-1.databases.svc.cluster.local
+    port: 5432
+    database: app
+    username: db-o11y
+    passwordSecret: db-credentials
+    passwordKey: postgres-password
+    sslmode: disable
+  - name: postgres-2
+    engine: postgres
+    host: postgres-2.databases.svc.cluster.local
+    port: 5432
+    database: app
+    username: db-o11y
+    passwordSecret: db-credentials
+    passwordKey: postgres-password
+    sslmode: disable

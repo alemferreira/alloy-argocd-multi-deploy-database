@@ -1,0 +1,6 @@
+apiVersion: v2
+name: alloy-db-o11y
+description: Sharded Grafana Alloy deployments for Database Observability
+type: application
+version: 0.1.0
+appVersion: "1.17.0"

@@ -1,0 +1,168 @@
+{{- $dbs := .Values.databases }}
+{{- $per := int .Values.databasesPerAlloy }}
+{{- $total := len $dbs }}
+{{- $shardCount := include "alloy-db-o11y.shardCount" . | int }}
+{{- $fullname := include "alloy-db-o11y.fullname" . }}
+{{- range $i := until $shardCount }}
+{{- $start := mul $i $per }}
+{{- $end := min (add $start $per) $total }}
+{{- $shardDbs := slice $dbs $start $end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-shard-%d" $fullname $i }}
+  labels:
+    {{- include "alloy-db-o11y.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: alloy
+    alloy-db-o11y/shard: {{ $i | quote }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "alloy-db-o11y.name" $ }}
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      alloy-db-o11y/shard: {{ $i | quote }}
+  template:
+    metadata:
+      labels:
+        {{- include "alloy-db-o11y.labels" $ | nindent 8 }}
+        app.kubernetes.io/component: alloy
+        alloy-db-o11y/shard: {{ $i | quote }}
+      annotations:
+        checksum/config: {{ include "alloy-db-o11y.alloyConfig" (dict "databases" $shardDbs "Values" $.Values) | sha256sum }}
+    spec:
+      serviceAccountName: {{ $fullname }}
+      initContainers:
+        - name: write-dsn
+          image: busybox:1.36
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              mkdir -p /var/lib/alloy/dsn
+              {{- range $db := $shardDbs }}
+              {{- $comp := include "alloy-db-o11y.componentName" $db.name }}
+              PASS="$(cat /secrets/{{ $db.passwordKey }})"
+              {{- if eq $db.engine "mysql" }}
+              printf '%s:%s@tcp(%s:%s)/' \
+                {{ $db.username | quote }} \
+                "$PASS" \
+                {{ $db.host | quote }} \
+                {{ $db.port | quote }} \
+                > "/var/lib/alloy/dsn/mysql_secret_{{ $comp }}"
+              {{- else if eq $db.engine "postgres" }}
+              printf 'postgresql://%s:%s@%s:%s/%s?sslmode=%s' \
+                {{ $db.username | quote }} \
+                "$PASS" \
+                {{ $db.host | quote }} \
+                {{ $db.port | quote }} \
+                {{ $db.database | quote }} \
+                {{ default "disable" $db.sslmode | quote }} \
+                > "/var/lib/alloy/dsn/postgres_secret_{{ $comp }}"
+              {{- end }}
+              {{- end }}
+              ls -la /var/lib/alloy/dsn
+          volumeMounts:
+            - name: dsn
+              mountPath: /var/lib/alloy/dsn
+            - name: db-credentials
+              mountPath: /secrets
+              readOnly: true
+      containers:
+        - name: alloy
+          image: "{{ $.Values.alloy.image.repository }}:{{ $.Values.alloy.image.tag }}"
+          imagePullPolicy: {{ $.Values.alloy.image.pullPolicy }}
+          args:
+            - run
+            - /etc/alloy/config.alloy
+            - --storage.path=/var/lib/alloy/data
+            - --server.http.listen-addr=0.0.0.0:12345
+          ports:
+            - name: http
+              containerPort: 12345
+          env:
+            - name: GCLOUD_HOSTED_METRICS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.alloy.grafanaCloudSecretName }}
+                  key: GCLOUD_HOSTED_METRICS_URL
+            - name: GCLOUD_HOSTED_METRICS_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.alloy.grafanaCloudSecretName }}
+                  key: GCLOUD_HOSTED_METRICS_ID
+            - name: GCLOUD_METRICS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.alloy.grafanaCloudSecretName }}
+                  key: GCLOUD_METRICS_API_KEY
+            - name: GCLOUD_HOSTED_LOGS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.alloy.grafanaCloudSecretName }}
+                  key: GCLOUD_HOSTED_LOGS_URL
+            - name: GCLOUD_HOSTED_LOGS_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.alloy.grafanaCloudSecretName }}
+                  key: GCLOUD_HOSTED_LOGS_ID
+            - name: GCLOUD_LOGS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.alloy.grafanaCloudSecretName }}
+                  key: GCLOUD_LOGS_API_KEY
+          resources:
+            {{- toYaml $.Values.alloy.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alloy
+              readOnly: true
+            - name: dsn
+              mountPath: /var/lib/alloy/dsn
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/alloy/data
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+      volumes:
+        - name: config
+          configMap:
+            name: {{ printf "%s-shard-%d" $fullname $i }}
+        - name: dsn
+          emptyDir:
+            medium: Memory
+        - name: data
+          emptyDir: {}
+        - name: db-credentials
+          secret:
+            secretName: {{ $.Values.alloy.dbCredentialsSecretName }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-shard-%d" $fullname $i }}
+  labels:
+    {{- include "alloy-db-o11y.labels" $ | nindent 4 }}
+    alloy-db-o11y/shard: {{ $i | quote }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ include "alloy-db-o11y.name" $ }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    alloy-db-o11y/shard: {{ $i | quote }}
+  ports:
+    - name: http
+      port: 12345
+      targetPort: http
+{{- end }}
