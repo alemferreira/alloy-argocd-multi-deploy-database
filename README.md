@@ -92,6 +92,7 @@ scripts/setup.sh               # full bootstrap
 scripts/create-grafana-secret.sh
 scripts/sync-values.sh
 scripts/publish-git.sh
+scripts/generate-traffic.sh    # SQL workload to exercise DB O11y
 ```
 
 ## Verify
@@ -106,6 +107,32 @@ kubectl -n alloy logs deploy/alloy-db-o11y-shard-0 -c alloy --tail=50
 In Grafana Cloud → **Database Observability** → confirm instances `mysql-1`, `mysql-2`,
 `postgres-1`, and `postgres-2` show healthy telemetry (may take a few minutes).
 
+### Generate query traffic
+
+Idle databases produce almost no query telemetry, so run a workload to populate the
+query samples, explain plans and schema panels:
+
+```bash
+scripts/generate-traffic.sh            # 10 rounds, 3s apart
+scripts/generate-traffic.sh 400 5      # rounds, seconds between rounds
+```
+
+Each round issues point lookups, indexed range scans, joins with aggregation, an
+intentionally unindexed scan, writes and a deliberate slow statement against all four
+databases. The script seeds its own schema and rebuilds any table left over from a
+previous run with an incompatible shape.
+
+Confirm the data landed (metrics carry `job="integrations/db-o11y"`):
+
+```bash
+# per-shard remote-write counters, expect samples_failed_total == 0
+kubectl -n alloy port-forward deploy/alloy-db-o11y-shard-0 12345:12345 &
+curl -s localhost:12345/metrics | grep prometheus_remote_storage_samples_
+
+# every component should report healthy
+curl -s localhost:12345/api/v0/web/components | jq -r '.[] | "\(.health.state)\t\(.localID)"'
+```
+
 Optional Argo CD UI:
 
 ```bash
@@ -119,3 +146,28 @@ kubectl -n argocd port-forward svc/argocd-server 8080:443
 - Alloy image is `grafana/alloy:v1.17.0` (minimum for Database Observability).
 - DB passwords and Cloud tokens are **not** committed; secrets are created by the setup scripts.
 - Demo DB password for `db-o11y` is `dbo11ypass` (local minikube only).
+
+### Troubleshooting: `TLS handshake timeout` from kubectl
+
+Running several minikube profiles at once over-commits Docker Desktop's VM (each profile
+reserves its full memory allocation). The VM then stalls in memory reclaim, etcd fsyncs
+slow down, and the API server starts dropping connections — which surfaces as
+`Unable to connect to the server: net/http: TLS handshake timeout` and port-forwards that
+die every few seconds.
+
+Confirm it is host pressure rather than an in-cluster problem:
+
+```bash
+docker exec <profile> sh -c 'cat /proc/loadavg; cat /proc/pressure/memory'
+```
+
+A high load average with `full avg300` well above zero on `/proc/pressure/memory` means the
+VM is thrashing. Stop the other profiles (`minikube stop -p <other>`) and the API recovers;
+`/readyz` should answer in well under a second:
+
+```bash
+kubectl get --raw='/readyz'
+```
+
+Note that pods may show high restart counts accumulated during the stall — that is expected,
+since liveness probes time out while the VM is starved.
